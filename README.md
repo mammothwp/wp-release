@@ -47,6 +47,8 @@ external command that is run, go to stderr.
 | Command | What it does |
 |---|---|
 | `build` | Fresh `composer install --no-dev --optimize-autoloader` in a temp copy (the working tree's `vendor/` is never touched), requires `.distignore`, rsyncs to `dist/<slug>/`, zips to `<slug>.zip`, validates headers/readme/forbidden files, prints zip size and file count. |
+| `deploy-freemius` | Builds the **full** tree (as `build --full`) from tracked files in a clean temp dir, adds the generated Freemius config file, runs the upload-zip guard, uploads it to Freemius as a **pending** version (the release endpoint is never called) and writes `freemius.env`. Unless upload-only, downloads Freemius's free zip (`is_premium=false`) and runs the strict Plugin Check on it. See [Freemius upload](#freemius-upload-deploy-freemius). |
+| `check-free <zip\|dir>` | Leak check of a wordpress.org free build: fails (exit 11, naming every file) on the Freemius SDK, Pro code or the plugin's own forbidden patterns. See [Free build](#free-build-plugins-with-a-pro-side). |
 | `check` | Throwaway WordPress in a temp dir (SQLite drop-in, or MySQL), installs Plugin Check, unzips the **built** zip (builds first if the zip is missing or older than the sources), activates it, runs `wp plugin check`, writes `plugin-check.json` and `plugin-check.txt`, removes the site. Fails on any ERROR (and any WARNING with `--strict`). |
 | `deploy-wporg` | Needs a passing check. Skips (exit 0) if `tags/<version>` already exists on `plugins.svn.wordpress.org`, or if the plugin has no SVN repo yet. Otherwise syncs trunk (+ `.wordpress-org/` → assets), `svn cp trunk tags/<version>` and commits. |
 | `release-github` | Skips (exit 0) if release `v<version>` exists in `mammothwp/<slug>`. Otherwise creates it with the matching `readme.txt` changelog section as notes and uploads `<slug>.zip`. |
@@ -65,7 +67,8 @@ external command that is run, go to stderr.
 | `--slug=<slug>` | Plugin slug (see configuration). |
 
 Command specific: `check` / `all`: `--strict`, `--deps=<slugs>` (see [Plugin dependencies](#plugin-dependencies)), `--self-test`, `--keep`, `--db=sqlite|mysql`;
-`deploy-wporg` / `all`: `--fail-if-unapproved`; `deploy-wporg`: `--strict`;
+`build`: `--full` (see [Free build](#free-build-plugins-with-a-pro-side)); `deploy-freemius`: `--upload-only`;
+`deploy-wporg` / `all`: `--fail-if-unapproved`; `deploy-wporg`: `--strict`, `--zip=<path>` (deploy that zip instead of `dist/<slug>/`: it is extracted, its only top folder must be the slug, and the header `Version` must equal the readme `Stable tag`; the idempotency check and the passing-check gate use the zip's version);
 `check` / `all` / `deploy-wporg`: `--allow=<regex>` (repeatable, see [Plugin Check allow-list](#plugin-check-allow-list)).
 
 ## Configuration
@@ -139,9 +142,97 @@ mmwp-release check --strict --allow='(?i)^trademarked_term: (?=.*(?<![a-z0-9])ma
 | `MMWP_FAIL_IF_UNAPPROVED` | deploy-wporg | `true` = exit 32 instead of 0 when the plugin has no SVN repo yet. |
 | `MMWP_GITHUB_OWNER` | release-github, status | GitHub owner (default `mammothwp`). |
 | `MMWP_GITHUB_REPO` | release-github, status | GitHub repo (default: the slug). |
+| `MMWP_FREE_BUILD` | build, check, all | `ours` (default when unset) or `freemius`: which free zip a plugin with a Pro side ships to wordpress.org (see [Free build](#free-build-plugins-with-a-pro-side)). |
+| `MMWP_FREEMIUS_PRODUCT_ID` / `MMWP_FREEMIUS_PUBLIC_KEY` | deploy-freemius | Freemius product id (numeric) and public key (`[A-Za-z0-9_]+`). |
+| `MMWP_FREEMIUS_SECRET_KEY` | deploy-freemius | API bearer token (masked + protected). Not needed for `--dry-run`. Never printed; passed to curl through a 0600 header file, never on a command line. |
+| `MMWP_FREEMIUS_API` | deploy-freemius | API base URL (default `https://api.freemius.com/v1`). |
+| `MMWP_FREEMIUS_UPLOAD_VERSION` | deploy-freemius | Version written into the header `Version:` and readme `Stable tag:` inside the upload zip only (`2.0.0`, `2.0.0-beta`, `2.0.0-rc.1`). |
+| `MMWP_FREEMIUS_UPLOAD_ONLY` | deploy-freemius | `true` = same as `--upload-only`. |
 | `WP_VERSION` | check | WordPress version, default latest. |
 | `WPORG_USERNAME` / `WPORG_PASSWORD` | deploy-wporg | SVN credentials. Masked in all output. |
 | `GITHUB_TOKEN` | release-github | Token with `contents: write` on the repo. Masked in all output. |
+
+## Free build (plugins with a Pro side)
+
+A plugin has a **Pro side** when its main file has an `@fs_premium_only` header, any `__premium_only` symbol or
+`*__premium_only.php` file exists outside `vendor/`, or `composer.json` requires `freemius/wordpress-sdk`. Plugins without a Pro
+side are built exactly as before, in every mode.
+
+`MMWP_FREE_BUILD` decides what `build` writes for a plugin with a Pro side:
+
+| Value | `build` writes | Used for |
+|---|---|---|
+| `ours` (default) | `<slug>.zip` = the wordpress.org **free** zip, stripped by this package and leak-checked | `check`, `test:browser`, `deploy-wporg` as usual |
+| `freemius` | `<slug>.zip` = the full tree as today (Freemius generates the free zip from the upload) | the Freemius flow |
+
+`mmwp-release build --full` always builds the full tree, whatever the variable says (needed by the Freemius upload).
+
+The `ours` build, in the staged copy only (the working tree is never touched):
+
+1. removes the paths of the `@fs_premium_only` header, `*__premium_only.php` files, `__premium_only` functions/methods (with their
+   docblock) and `if ( ...__premium_only()... ) { ... }` blocks (no `else`, as in Freemius); `<fs_premium_only>` blocks of `readme.txt`
+   are dropped and `<fs_free_only>` tags unwrapped. `vendor/` is never touched;
+2. replaces the region between `// @mmwp-sdk-begin` and `// @mmwp-sdk-end` lines in root PHP files by the configured replacement
+   (default: nothing) and deletes the configured SDK wrapper files;
+3. runs `composer remove freemius/wordpress-sdk --update-no-dev` (SDK out of `composer.json`, the lock and Composer's autoload
+   `files`; other packages keep their locked versions), or a normal production install when the SDK is not required;
+4. deletes `freemius-config.php` and `mmwp-free.json`, then applies `.distignore`, drops `composer.lock` and zips as usual. `composer.json` and `vendor/` (which carries runtime packages such as `mammothwp/wp-kit`) stay; the lock is dropped only in this free build because it lists dev packages that are not shipped and wordpress.org expects `composer.json` + `vendor/`. The full build still ships the lock, as before;
+5. runs the leak check on the result and fails the build (exit 11, every file named) on any finding.
+
+### Leak check
+
+`mmwp-release check-free <zip|dir> [--path=<plugin repo>]` runs the same check on a zip or folder. Built-in rules: `vendor/freemius/`,
+`freemius-config.php`, a `freemius/wordpress-sdk` / `wordpress-sdk/start.php` reference in `vendor/` or `composer.json`, a premium path or
+`*__premium_only.php` file still present, and, in plugin PHP files outside `vendor/`, `__premium_only`, `fs_dynamic_init`,
+`wordpress-sdk` or "freemius" (any case; `readme.txt` may still say Pro is sold through Freemius).
+
+### Plugin settings: `mmwp-free.json`
+
+Plugin-specific rules live in `mmwp-free.json` in the plugin root (never shipped), or under `extra.mmwp-release.free` in
+`composer.json` (the file wins). All keys are optional:
+
+```json
+{
+  "forbid": ["myplugin_pro_enabled", "/revenue/i"],
+  "allow": { "/revenue/i": ["src/Database/Database.php", "src/Repository/"] },
+  "freemius": {
+    "constants": { "id": "MYPLUGIN_FS_ID", "public_key": "MYPLUGIN_FS_PUBLIC_KEY" },
+    "config_file": "freemius-config.php"
+  },
+  "sdk": {
+    "replacement": "MyPlugin\\Uninstaller::register(__FILE__, null);",
+    "delete": ["src/Licensing/Freemius.php", "src/Licensing/functions.php"]
+  }
+}
+```
+
+- `forbid`: extra patterns that must not appear in plugin PHP files of the free zip. A literal string, or a PCRE when written
+  `/.../flags`.
+- `allow`: forbid pattern (same text as in `forbid`) => paths where it is tolerated (exact file, `dir/` prefix or `fnmatch` glob,
+  relative to the plugin root), e.g. a storage file that keeps a Pro column. The built-in rules cannot be allowed.
+- `sdk.replacement`: PHP code that takes the place of the SDK region (e.g. the plain WordPress uninstall registration).
+  `sdk.delete`: SDK wrapper files removed from the free zip.
+
+- `freemius.constants`: names of the constants the plugin's `Freemius::init()` reads for the product id and public key (`deploy-freemius` defines them in the generated config file; required there). `freemius.config_file`: name of that file (default `freemius-config.php`; removed from the free build).
+
+`mmwp-free.json` is never shipped, in any build.
+
+### Freemius upload (`deploy-freemius`)
+
+Set `MMWP_FREEMIUS_PRODUCT_ID`, `MMWP_FREEMIUS_PUBLIC_KEY` and `MMWP_FREEMIUS_SECRET_KEY` (see the environment table) and define `freemius.constants` in `mmwp-free.json`.
+
+1. Full build into `.scratch/freemius/` (the working tree's `dist/` and `<slug>.zip` are untouched), generated config file added, optional version override applied.
+2. Guard: the zip may hold only the release build (tracked files, `vendor/`, the config file); hidden files, `browser-report/`, `.cache/`, `tests/`, `node_modules/`, `.scratch/` or unlisted files fail the run (exit 11) naming the paths.
+3. Upload (`POST /products/{id}/tags.json`): creates a pending version. A `release_mode` other than `pending` fails (exit 50). The dotenv file `freemius.env` (`MMWP_FREEMIUS_TAG_ID`, `MMWP_FREEMIUS_TAG_VERSION`) is written to `$CI_PROJECT_DIR` (default: the plugin root) only after a successful upload; a stale one is removed first. Freemius does not list pending versions, so later jobs read the tag from this file.
+4. Unless `--upload-only`: download `tags/{id}.zip?is_premium=false` to `.scratch/freemius/free/<slug>.zip`, `unzip -t` it, run the strict Plugin Check (`MMWP_BROWSER_DEPS`, `MMWP_PCP_ALLOW`).
+
+`--dry-run` stops after step 2 and makes no network call.
+
+### CI
+
+`ours` is the default, so a plugin with a Pro side switches to the stripped zip as soon as it uses this version. The Freemius upload job
+must call `mmwp-release build --full` (or set `MMWP_FREE_BUILD=freemius`). Making `ours` the pipeline default and the Freemius jobs
+explicit needs a matching change in `mammothwp/ci-templates` (separate MR).
 
 ## Exit codes
 
@@ -160,6 +251,7 @@ mmwp-release check --strict --allow='(?i)^trademarked_term: (?=.*(?<![a-z0-9])ma
 | 31 | SVN failure or wordpress.org unreachable |
 | 32 | Plugin not approved yet and `--fail-if-unapproved` set |
 | 40 | GitHub API failure or missing `GITHUB_TOKEN` |
+| 50 | `deploy-freemius`: Freemius API failure, no tag id in the answer, or a release mode other than `pending` |
 
 ## What `build` validates
 

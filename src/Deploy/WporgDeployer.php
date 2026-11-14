@@ -24,6 +24,7 @@ class WporgDeployer
      * @param array<string, string> $env   Environment (WPORG_USERNAME / WPORG_PASSWORD).
      * @param PluginReader       $reader   Plugin reader.
      * @param CheckGate          $gate     Check gate.
+     * @param ZipSource|null     $zips     Unpacks `--zip` input (default: built from the SVN runner, not needed otherwise).
      */
     public function __construct(
         private readonly WporgStatusFetcher $fetcher,
@@ -31,7 +32,8 @@ class WporgDeployer
         private readonly Reporter $reporter,
         private readonly array $env,
         private readonly PluginReader $reader = new PluginReader(),
-        private readonly CheckGate $gate = new CheckGate()
+        private readonly CheckGate $gate = new CheckGate(),
+        private readonly ?ZipSource $zips = null
     ) {
     }
 
@@ -44,7 +46,32 @@ class WporgDeployer
      */
     public function deploy(Config $config, ?CheckResult $ran = null): array
     {
-        $version = $this->version($config);
+        if ($config->zip === null) {
+            return $this->run($config, $ran, null);
+        }
+        if ($this->zips === null) {
+            throw new ReleaseException('--zip is not available: no zip reader configured.', ExitCode::GENERAL);
+        }
+        $extracted = $this->zips->extract($config->zip, $config->slug);
+        try {
+            $this->reporter->info(sprintf('Deploying %s (version %s) from %s.', $config->slug, $extracted['version'], basename($config->zip)));
+            return $this->run($config, $ran, $extracted);
+        } finally {
+            $this->zips->remove($extracted['root']);
+        }
+    }
+
+    /**
+     * Gate, decide and ship.
+     *
+     * @param Config                                                  $config Run configuration.
+     * @param CheckResult|null                                        $ran    Check result produced earlier in this run.
+     * @param array{root: string, dir: string, version: string}|null  $zip    Extracted `--zip` input, null for dist/<slug>/.
+     * @return array<string, mixed>
+     */
+    private function run(Config $config, ?CheckResult $ran, ?array $zip): array
+    {
+        $version = $zip['version'] ?? $this->version($config);
         $this->assertCheckPassed($config, $version, $ran);
         $remote = $this->fetcher->fetch($config->slug, $version);
         $base = ['slug' => $config->slug, 'version' => $version];
@@ -58,7 +85,7 @@ class WporgDeployer
         if (ReleaseDecision::isOlderThanLatest($remote['tags'], $version)) {
             $this->reporter->info(sprintf('Warning: %s is older than the latest published tag %s.', $version, (string) ReleaseDecision::latest($remote['tags'])));
         }
-        return [...$base, ...$this->ship($config, $version)];
+        return [...$base, ...$this->ship($config, $version, $zip['dir'] ?? null)];
     }
 
     /**
@@ -134,11 +161,12 @@ class WporgDeployer
      *
      * @param Config $config  Config.
      * @param string $version Version.
+     * @param string|null $source Folder to publish; dist/<slug>/ when null.
      * @return array<string, mixed>
      */
-    private function ship(Config $config, string $version): array
+    private function ship(Config $config, string $version, ?string $source): array
     {
-        if (!is_dir($config->distDir())) {
+        if ($source === null && !is_dir($config->distDir())) {
             throw new ReleaseException('dist/' . $config->slug . ' not found. Run `mmwp-release build` first.', ExitCode::BUILD);
         }
         $credentials = ['username' => $this->env['WPORG_USERNAME'] ?? '', 'password' => $this->env['WPORG_PASSWORD'] ?? ''];
@@ -147,7 +175,7 @@ class WporgDeployer
         if (!$config->dryRun && in_array('', $credentials, true)) {
             throw new ReleaseException('WPORG_USERNAME and WPORG_PASSWORD are required to deploy.', ExitCode::CONFIG);
         }
-        $outcome = $this->svn->deploy($config, $version, $credentials);
+        $outcome = $this->svn->deploy($config, $version, $credentials, $source);
         $this->reporter->info("svn status:\n" . $outcome['status']);
         return ['status' => $outcome['committed'] ? 'deployed' : 'dry-run'];
     }

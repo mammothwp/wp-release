@@ -7,6 +7,7 @@ namespace MammothWP\WPRelease\Command;
 use MammothWP\WPRelease\Config\Config;
 use MammothWP\WPRelease\Output\Reporter;
 use MammothWP\WPRelease\Services;
+use Symfony\Component\Console\Input\InputOption;
 
 /**
  * mmwp-release build.
@@ -20,6 +21,7 @@ final class BuildCommand extends AbstractCommand
     {
         parent::configure();
         $this->setName('build')->setDescription('Build dist/<slug>/ and <slug>.zip and validate them');
+        $this->addOption('full', null, InputOption::VALUE_NONE, 'Build the full tree even for a plugin with a Pro side (the Freemius upload); ignores MMWP_FREE_BUILD');
     }
 
     /**

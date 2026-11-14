@@ -15,13 +15,15 @@ final class BuildResult
      * @param string $version   Plugin version.
      * @param int    $zipBytes  Zip size in bytes.
      * @param int    $fileCount Number of files in the zip.
+     * @param string|null $freeBuild "ours" when this is the stripped wordpress.org free build, null for the full build.
      */
     public function __construct(
         public readonly string $zipPath,
         public readonly string $distDir,
         public readonly string $version,
         public readonly int $zipBytes,
-        public readonly int $fileCount
+        public readonly int $fileCount,
+        public readonly ?string $freeBuild = null
     ) {
     }
 
@@ -32,13 +34,14 @@ final class BuildResult
      */
     public function toArray(): array
     {
-        return [
+        $data = [
             'zip' => $this->zipPath,
             'version' => $this->version,
             'zip_size' => $this->humanSize(),
             'zip_bytes' => $this->zipBytes,
             'file_count' => $this->fileCount,
         ];
+        return $this->freeBuild === null ? $data : [...$data, 'free_build' => $this->freeBuild];
     }
 
     /**

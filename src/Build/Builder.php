@@ -7,6 +7,11 @@ namespace MammothWP\WPRelease\Build;
 use MammothWP\WPRelease\Config\Config;
 use MammothWP\WPRelease\Exception\ExitCode;
 use MammothWP\WPRelease\Exception\ReleaseException;
+use MammothWP\WPRelease\Free\FreeBuildMode;
+use MammothWP\WPRelease\Free\FreeConfig;
+use MammothWP\WPRelease\Free\FreeStager;
+use MammothWP\WPRelease\Free\FreeZipChecker;
+use MammothWP\WPRelease\Free\ProSideDetector;
 use MammothWP\WPRelease\Output\Reporter;
 use MammothWP\WPRelease\Plugin\PluginReader;
 use MammothWP\WPRelease\Plugin\PluginValidator;
@@ -26,6 +31,7 @@ class Builder
      * @param Filesystem      $fs        Filesystem helper.
      * @param StageFiles      $stageFiles Decides which files are staged.
      * @param VendorValidator $vendorValidator Checks runtime dependencies in the zip.
+     * @param ProSideDetector $proSide   Detects plugins with a Pro/Freemius side.
      */
     public function __construct(
         private readonly CommandRunner $runner,
@@ -34,12 +40,14 @@ class Builder
         private readonly PluginValidator $validator = new PluginValidator(),
         private readonly Filesystem $fs = new Filesystem(),
         private readonly StageFiles $stageFiles = new StageFiles(),
-        private readonly VendorValidator $vendorValidator = new VendorValidator()
+        private readonly VendorValidator $vendorValidator = new VendorValidator(),
+        private readonly ProSideDetector $proSide = new ProSideDetector()
     ) {
     }
 
     /**
-     * Run the full build and validation.
+     * Run the build and validation. Plugins with a Pro side get the stripped wordpress.org free zip when
+     * MMWP_FREE_BUILD=ours (default) unless `--full` is given; everything else is built exactly as before.
      *
      * @param Config $config Run configuration.
      * @return BuildResult
@@ -53,21 +61,65 @@ class Builder
             throw new ReleaseException('.distignore is required in the plugin root.', ExitCode::CONFIG);
         }
         $this->checkDistignore($config);
+        $free = $this->isFreeBuild($config);
+        $freeConfig = $free ? FreeConfig::load($config->path) : null;
         $stage = $this->makeTempDir();
         try {
             $this->stage($config, $stage);
-            $this->installDependencies($config, $stage);
+            if ($freeConfig !== null) {
+                $this->reporter->info('Pro side detected, MMWP_FREE_BUILD=ours: building the wordpress.org free zip (premium code and Freemius SDK stripped).');
+                (new FreeStager($this->runner, $this->reporter, $this->proSide))->prepare($stage, $freeConfig);
+            } else {
+                $this->installDependencies($config, $stage);
+            }
             $manifest = $this->readManifest($stage);
+            if ($freeConfig !== null) {
+                // The lock lists dev packages that are not shipped; composer.json + vendor/ is what wordpress.org expects.
+                $this->fs->remove($stage . '/composer.lock');
+            }
             $this->syncDist($config, $stage);
         } finally {
             $this->fs->remove($stage);
         }
         $this->validateDist($config);
-        $result = $this->zip($config);
+        $result = $this->zip($config, $freeConfig !== null);
         $this->validateVendor($config, $result, $manifest);
         $this->validateZip($config, $result);
+        if ($freeConfig !== null) {
+            $this->checkFree($config, $freeConfig);
+        }
         $this->reporter->info(sprintf('Built %s (%s, %d files)', basename($result->zipPath), $result->toArray()['zip_size'], $result->fileCount));
         return $result;
+    }
+
+    /**
+     * Whether this run builds the stripped free zip: plugin with a Pro side, MMWP_FREE_BUILD=ours, no `--full`.
+     *
+     * @param Config $config Config.
+     * @return bool
+     */
+    public function isFreeBuild(Config $config): bool
+    {
+        return !$config->fullBuild && $config->freeBuild === FreeBuildMode::Ours && $this->proSide->hasProSide($config->path);
+    }
+
+    /**
+     * Fail the build when the free tree leaks Freemius, the SDK or Pro code.
+     *
+     * @param Config     $config     Config.
+     * @param FreeConfig $freeConfig Plugin-specific rules.
+     * @return void
+     */
+    private function checkFree(Config $config, FreeConfig $freeConfig): void
+    {
+        $findings = (new FreeZipChecker())->checkDir($config->distDir(), $freeConfig);
+        if ($findings === []) {
+            return;
+        }
+        throw new ReleaseException(
+            "The free zip is not clean (Pro code or Freemius SDK left in it):\n - " . implode("\n - ", $findings),
+            ExitCode::VALIDATION
+        );
     }
 
     /**
@@ -151,7 +203,7 @@ class Builder
         $this->runner->mustRun([
             'rsync', '-a', '--delete', '--delete-excluded',
             '--exclude-from=' . $stage . '/.distignore',
-            '--exclude=/.distignore', '--exclude=/plugin-check.json', '--exclude=/plugin-check.txt',
+            '--exclude=/.distignore', '--exclude=/mmwp-free.json', '--exclude=/plugin-check.json', '--exclude=/plugin-check.txt',
             $stage . '/', $dist . '/',
         ], ExitCode::BUILD);
     }
@@ -175,16 +227,17 @@ class Builder
      * Create the zip with <slug>/ as the single top-level directory.
      *
      * @param Config $config Config.
+     * @param bool   $free   Whether this is the stripped free build.
      * @return BuildResult
      */
-    private function zip(Config $config): BuildResult
+    private function zip(Config $config, bool $free): BuildResult
     {
         $zip = $config->zipPath();
         $this->fs->remove($zip);
         $this->runner->mustRun(['zip', '-qr', $zip, $config->slug], ExitCode::BUILD, dirname($config->distDir()));
         $files = $this->listZip($zip);
         $info = $this->reader->read($config->distDir(), $config->slug);
-        return new BuildResult($zip, $config->distDir(), (string) $info->version(), (int) filesize($zip), count($files));
+        return new BuildResult($zip, $config->distDir(), (string) $info->version(), (int) filesize($zip), count($files), $free ? FreeBuildMode::Ours->value : null);
     }
 
     /**

@@ -22,4 +22,5 @@ final class ExitCode
     public const SVN = 31;
     public const NOT_APPROVED = 32;
     public const GITHUB = 40;
+    public const FREEMIUS = 50;
 }

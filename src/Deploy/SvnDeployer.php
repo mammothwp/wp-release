@@ -34,9 +34,10 @@ class SvnDeployer
      * @param Config               $config      Run configuration.
      * @param string               $version     Version to tag.
      * @param array<string,string> $credentials username/password (may be empty in dry-run).
+     * @param string|null          $source      Folder to publish as trunk; dist/<slug>/ when null.
      * @return array{committed: bool, status: string}
      */
-    public function deploy(Config $config, string $version, array $credentials): array
+    public function deploy(Config $config, string $version, array $credentials, ?string $source = null): array
     {
         foreach (['svn', 'rsync'] as $tool) {
             $this->runner->requireTool($tool);
@@ -44,7 +45,7 @@ class SvnDeployer
         $wc = sys_get_temp_dir() . '/mmwp-svn-' . bin2hex(random_bytes(6));
         try {
             $this->checkout($config, $wc);
-            $this->sync($config, $wc);
+            $this->sync($config, $wc, $source ?? $config->distDir());
             $this->stageChanges($wc);
             $this->runner->mustRun(['svn', 'cp', 'trunk', 'tags/' . $version], ExitCode::SVN, $wc);
             $status = $this->runner->mustRun(['svn', 'status'], ExitCode::SVN, $wc)->stdout;
@@ -81,11 +82,12 @@ class SvnDeployer
      *
      * @param Config $config Config.
      * @param string $wc     Working copy path.
+     * @param string $source Folder synced into trunk.
      * @return void
      */
-    private function sync(Config $config, string $wc): void
+    private function sync(Config $config, string $wc, string $source): void
     {
-        $this->rsync($config->distDir(), $wc . '/trunk');
+        $this->rsync($source, $wc . '/trunk');
         if (is_dir($config->path . '/.wordpress-org')) {
             $this->rsync($config->path . '/.wordpress-org', $wc . '/assets');
         }

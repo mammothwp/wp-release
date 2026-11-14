@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Free build for plugins with a Pro/Freemius side. `MMWP_FREE_BUILD` = `ours` (default) | `freemius`. With `ours`, `build` writes the
+  wordpress.org free zip as `<slug>.zip`: `@fs_premium_only` paths, `*__premium_only` files/functions/`if` blocks and readme
+  `<fs_premium_only>` blocks are stripped, the `// @mmwp-sdk-begin` / `// @mmwp-sdk-end` region is replaced, `freemius/wordpress-sdk` is
+  removed with `composer remove --update-no-dev`, and the result is leak-checked (exit 11 on any finding). With `freemius` the build is
+  the full tree as before. Plugins without a Pro side are built byte-for-byte as before.
+- `mmwp-release build --full`: always build the full tree (the Freemius upload).
+- `mmwp-release check-free <zip|dir>`: leak check of a free build; plugin rules and allow-list in `mmwp-free.json` or composer.json
+  `extra.mmwp-release.free`.
+- `mmwp-release deploy-wporg --zip=<path>`: deploy that zip instead of `dist/<slug>/`; validates the top folder (the slug) and that the
+  header Version equals the readme Stable tag; same idempotency.
+- Requires `mammothwp/ci-templates` to default `MMWP_FREE_BUILD=ours` and to call `build --full` in the Freemius upload job (separate MR).
+- `mmwp-release deploy-freemius` (`--dry-run`, `--upload-only`): generic port of Share Checkout's `bin/deploy-freemius.sh`,
+  `parse-freemius-tag.php`, `write-freemius-env.sh` and `check-upload-zip.sh`. Uploads the full build plus a generated config file as a
+  pending Freemius version (never releases it), writes `freemius.env` only after a successful upload, then checks Freemius's free zip with
+  strict Plugin Check. The constant names and config file name come from `freemius` in `mmwp-free.json`; the secret key goes to curl via a
+  0600 header file and is masked everywhere. New exit code 50. Env: `MMWP_FREEMIUS_PRODUCT_ID`, `_PUBLIC_KEY`, `_SECRET_KEY`, `_API`,
+  `_UPLOAD_VERSION`, `_UPLOAD_ONLY`.
+- Free build (`ours`) no longer ships `composer.lock` (it lists dev packages that are not shipped; `composer.json` + `vendor/` stay). The full
+  build is unchanged. `mmwp-free.json` is excluded from every build.
+
 ## [1.0.1] - 2026-10-30
 
 ### Changed

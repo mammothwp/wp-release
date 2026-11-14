@@ -7,6 +7,7 @@ namespace MammothWP\WPRelease\Config;
 use MammothWP\WPRelease\Check\AllowList;
 use MammothWP\WPRelease\Exception\ExitCode;
 use MammothWP\WPRelease\Exception\ReleaseException;
+use MammothWP\WPRelease\Free\FreeBuildMode;
 use MammothWP\WPRelease\Plugin\PluginReader;
 
 /**
@@ -70,7 +71,11 @@ final class ConfigLoader
             githubOwner: $this->firstString([$env['MMWP_GITHUB_OWNER'] ?? null]) ?? 'mammothwp',
             githubRepo: $this->firstString([$env['MMWP_GITHUB_REPO'] ?? null, $file['github_repo'] ?? null]) ?? '',
             allow: $this->allowRules($options, $env, $file),
-            deps: $this->depSlugs($options, $env)
+            deps: $this->depSlugs($options, $env),
+            freeBuild: FreeBuildMode::fromEnv($env['MMWP_FREE_BUILD'] ?? null),
+            fullBuild: (bool) ($options['full'] ?? false),
+            zip: $this->zipOption($options),
+            uploadOnly: (bool) ($options['upload-only'] ?? false) || self::bool($env['MMWP_FREEMIUS_UPLOAD_ONLY'] ?? null)
         );
     }
 
@@ -186,6 +191,25 @@ final class ConfigLoader
     {
         $cli = DependencyList::parse(is_string($options['deps'] ?? null) ? $options['deps'] : null);
         return $cli !== [] ? $cli : DependencyList::parse($env['MMWP_BROWSER_DEPS'] ?? null);
+    }
+
+    /**
+     * Absolute path of --zip (relative paths are resolved against the current directory); null when not given.
+     *
+     * @param array<string, mixed> $options CLI options.
+     * @return string|null
+     */
+    private function zipOption(array $options): ?string
+    {
+        $zip = $options['zip'] ?? null;
+        if (!is_string($zip) || $zip === '') {
+            return null;
+        }
+        $real = realpath($zip);
+        if ($real === false || !is_file($real)) {
+            throw new ReleaseException(sprintf('--zip "%s" does not exist.', $zip), ExitCode::CONFIG);
+        }
+        return $real;
     }
 
     /**

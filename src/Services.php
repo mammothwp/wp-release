@@ -10,11 +10,15 @@ use MammothWP\WPRelease\Check\TempSite;
 use MammothWP\WPRelease\Deploy\SvnDeployer;
 use MammothWP\WPRelease\Deploy\WporgDeployer;
 use MammothWP\WPRelease\Deploy\WporgStatusFetcher;
+use MammothWP\WPRelease\Deploy\ZipSource;
+use MammothWP\WPRelease\Freemius\CurlFreemiusApi;
+use MammothWP\WPRelease\Freemius\FreemiusDeployer;
 use MammothWP\WPRelease\Github\GithubClient;
 use MammothWP\WPRelease\Github\GithubReleaser;
 use MammothWP\WPRelease\Http\CurlHttpClient;
 use MammothWP\WPRelease\Http\HttpClient;
 use MammothWP\WPRelease\Output\Reporter;
+use MammothWP\WPRelease\Config\Config;
 use MammothWP\WPRelease\Process\CommandRunner;
 use MammothWP\WPRelease\Process\Runner;
 use MammothWP\WPRelease\Status\StatusCollector;
@@ -36,6 +40,7 @@ class Services
     {
         $this->reporter->addSecret($env['GITHUB_TOKEN'] ?? null);
         $this->reporter->addSecret($env['WPORG_PASSWORD'] ?? null);
+        $this->reporter->addSecret($env['MMWP_FREEMIUS_SECRET_KEY'] ?? null);
         $this->runner = new Runner($reporter);
         $this->http = new CurlHttpClient($this->runner);
     }
@@ -71,7 +76,27 @@ class Services
             new WporgStatusFetcher($this->http),
             new SvnDeployer($this->runner, $this->reporter),
             $this->reporter,
-            $this->env
+            $this->env,
+            zips: new ZipSource($this->runner)
+        );
+    }
+
+    /**
+     * Freemius deployer.
+     *
+     * @return FreemiusDeployer
+     */
+    public function freemiusDeployer(): FreemiusDeployer
+    {
+        return new FreemiusDeployer(
+            $this->builder(),
+            $this->runner,
+            $this->reporter,
+            $this->env,
+            fn (string $api, string $productId, string $secret) => new CurlFreemiusApi($this->runner, $api, $productId, $secret),
+            function (Config $config): void {
+                $this->checkRunner()->run($config);
+            }
         );
     }
 
