@@ -311,6 +311,101 @@ final class FreemiusDeployerTest extends TestCase
     }
 
     /**
+     * Runner that records commands and answers with a fixed http code.
+     *
+     * @param string $code   Curl stdout (-w %{http_code}).
+     * @param int    $exit   Curl exit code.
+     * @param string $body   Body written to the -o file.
+     * @return CommandRunner&object{commands: list<list<string>>}
+     */
+    private function curlRunner(string $code, int $exit = 0, string $body = ''): CommandRunner
+    {
+        return new class ($code, $exit, $body) implements CommandRunner {
+            /** @var list<list<string>> */
+            public array $commands = [];
+
+            public function __construct(private string $code, private int $exit, private string $body)
+            {
+            }
+
+            public function run(array $command, ?string $cwd = null, array $env = []): ProcessResult
+            {
+                $this->commands[] = $command;
+                file_put_contents($command[(int) array_search('-o', $command, true) + 1], $this->body);
+                return new ProcessResult($this->exit, $this->code, '');
+            }
+
+            public function mustRun(array $command, int $failExit, ?string $cwd = null, array $env = []): ProcessResult
+            {
+                return $this->run($command, $cwd, $env);
+            }
+
+            public function requireTool(string $binary): void
+            {
+            }
+        };
+    }
+
+    /**
+     * Verifies: the download follows redirects, bounded, and never forwards the token to the redirect host.
+     * @return void
+     */
+    public function testDownloadFollowsRedirectsWithoutForwardingTheToken(): void
+    {
+        $runner = $this->curlRunner('200', 0, 'ZIPDATA');
+        $response = (new CurlFreemiusApi($runner, 'https://api.example.test/v1', '12345', self::SECRET))->downloadFreeZip(77, $this->work . '/o.zip');
+        self::assertSame(200, $response->status);
+        $cmd = $runner->commands[0];
+        self::assertContains('-L', $cmd);
+        self::assertContains('--max-redirs', $cmd);
+        self::assertSame((string) CurlFreemiusApi::MAX_REDIRS, $cmd[(int) array_search('--max-redirs', $cmd, true) + 1]);
+        self::assertNotContains('--location-trusted', $cmd);
+        self::assertStringNotContainsString('location-trusted', implode(' ', $cmd));
+    }
+
+    /**
+     * Verifies: too many redirects (curl exit 47) is a transport failure that fails the deploy download.
+     * @return void
+     */
+    public function testTooManyRedirectsIsATransportFailure(): void
+    {
+        $runner = $this->curlRunner('302', 47);
+        $response = (new CurlFreemiusApi($runner, 'https://api.example.test/v1', '12345', self::SECRET))->downloadFreeZip(77, $this->work . '/o.zip');
+        self::assertSame(0, $response->status);
+        self::assertFalse($response->isSuccess());
+    }
+
+    /**
+     * Verifies: a non-200 final answer is reported as-is with its body.
+     * @return void
+     */
+    public function testNon200FinalAnswerIsReturnedWithBody(): void
+    {
+        $runner = $this->curlRunner('403', 0, 'denied by storage');
+        $response = (new CurlFreemiusApi($runner, 'https://api.example.test/v1', '12345', self::SECRET))->downloadFreeZip(77, $this->work . '/o.zip');
+        self::assertSame(403, $response->status);
+        self::assertSame('denied by storage', $response->body);
+    }
+
+    /**
+     * Verifies: the deployer rejects any download answer other than 200 (a 302 that was not followed, or a 204).
+     * @return void
+     */
+    public function testDeployerRequires200ForTheDownload(): void
+    {
+        foreach ([302, 204] as $status) {
+            $api = new FakeFreemiusApi(new HttpResponse(200, self::TAG), null, new HttpResponse($status, 'nope'));
+            try {
+                $this->deployer($this->env(), static fn (): FreemiusApi => $api)->deploy($this->config());
+                self::fail('expected failure for ' . $status);
+            } catch (ReleaseException $e) {
+                self::assertSame(ExitCode::FREEMIUS, $e->getExitCode());
+                self::assertStringContainsString((string) $status, $e->getMessage());
+            }
+        }
+    }
+
+    /**
      * Environment with defaults.
      *
      * @param array<string, string> $override Overrides.

@@ -10,10 +10,14 @@ use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * FreemiusApi over curl. The bearer token is written to a 0600 header file that curl reads with `-H @file`, so it never
- * appears on a command line or in the logged commands; the file is removed right after each call.
+ * appears on a command line or in the logged commands; the file is removed right after each call. Redirects are followed
+ * with `-L --max-redirs` but never `--location-trusted`, so curl drops the Authorization header when the host changes.
  */
 final class CurlFreemiusApi implements FreemiusApi
 {
+    /** Redirect limit for every call (Freemius answers zip downloads with a 302 to signed storage). */
+    public const MAX_REDIRS = 5;
+
     /**
      * @param CommandRunner $runner    Process wrapper.
      * @param string        $baseUrl   API base URL without trailing slash.
@@ -64,7 +68,7 @@ final class CurlFreemiusApi implements FreemiusApi
         try {
             chmod($headers, 0600);
             file_put_contents($headers, 'Authorization: Bearer ' . $this->secret . "\n");
-            $result = $this->runner->run(['curl', '-sS', '-o', $out, '-w', '%{http_code}', '-H', '@' . $headers, ...$args, $url]);
+            $result = $this->runner->run(['curl', '-sS', '-L', '--max-redirs', (string) self::MAX_REDIRS, '-o', $out, '-w', '%{http_code}', '-H', '@' . $headers, ...$args, $url]);
             $body = $dest === null || !is_file($out) ? (string) @file_get_contents($out) : (string) file_get_contents($out, false, null, 0, 4000);
             return new HttpResponse($result->isSuccessful() ? (int) $result->stdout : 0, $body);
         } finally {

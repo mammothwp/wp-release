@@ -28,7 +28,7 @@ class CurlHttpClient implements HttpClient
         $this->runner->requireTool('curl');
         $out = $this->fs->tempnam(sys_get_temp_dir(), 'mmwp-http-');
         $tempBody = null;
-        $command = ['curl', '-sS', '-L', '-X', $method, '-o', $out, '-w', '%{http_code}', '-H', 'User-Agent: mmwp-release'];
+        $command = ['curl', '-sS', '-L', '--max-redirs', '5', '-X', $method, '-o', $out, '-w', '%{http_code}', '-H', 'User-Agent: mmwp-release'];
         foreach ($headers as $name => $value) {
             array_push($command, '-H', $name . ': ' . $value);
         }

@@ -54,7 +54,50 @@ final class PluginValidator
         if ($phpMin !== null && isset($h['requires php']) && version_compare($h['requires php'], $phpMin, '<')) {
             $problems[] = sprintf('Header "Requires PHP" (%s) is below the configured minimum %s.', $h['requires php'], $phpMin);
         }
-        return $problems;
+        return [...$problems, ...$this->validateUris($h), ...$this->validateTestedUpTo($h, $info->slug)];
+    }
+
+    /**
+     * Plugin URI and Author URI must differ (wordpress.org rejects the upload otherwise).
+     *
+     * @param array<string, string> $h Main file headers.
+     * @return list<string>
+     */
+    private function validateUris(array $h): array
+    {
+        if (!isset($h['plugin uri'], $h['author uri']) || self::normaliseUri($h['plugin uri']) !== self::normaliseUri($h['author uri'])) {
+            return [];
+        }
+        return [sprintf('Headers "Plugin URI" and "Author URI" must not be the same URL (found "%s"); wordpress.org rejects the upload.', $h['plugin uri'])];
+    }
+
+    /**
+     * The core "Tested up to" header is not allowed in the main file (Plugin Check plugin_header_tested_up_to_not_allowed).
+     *
+     * @param array<string, string> $h    Main file headers.
+     * @param string                $slug Plugin slug.
+     * @return list<string>
+     */
+    private function validateTestedUpTo(array $h, string $slug): array
+    {
+        if (!isset($h['tested up to'])) {
+            return [];
+        }
+        return [sprintf('Header "Tested up to" is not allowed in %s.php (keep it in readme.txt; "WC tested up to" is fine).', $slug)];
+    }
+
+    /**
+     * Normalise a URL for comparison: scheme, "www." prefix, trailing slash and case are ignored.
+     *
+     * @param string $uri URL.
+     * @return string
+     */
+    public static function normaliseUri(string $uri): string
+    {
+        $uri = strtolower(trim($uri));
+        $uri = (string) preg_replace('#^[a-z][a-z0-9+.-]*://#', '', $uri);
+        $uri = (string) preg_replace('#^www\.#', '', $uri);
+        return rtrim($uri, '/');
     }
 
     /**

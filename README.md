@@ -11,7 +11,7 @@
   <a href="composer.json"><img alt="PHP 8.1 or newer" src="https://img.shields.io/packagist/php-v/mammothwp/wp-release?label=php"></a>
 </p>
 
-Prepare, verify and ship a Mammoth WP plugin release to **wordpress.org** (SVN) and **GitHub Releases**.
+Prepare, verify and ship a Mammoth WP plugin release to **wordpress.org** (SVN) and Freemius.
 One PHP CLI, `mmwp-release`, that behaves identically locally and in CI.
 
 **Release model: a version bump on `main` is the release.** There are no git tags for plugins. Every command compares the
@@ -22,7 +22,7 @@ whole pipeline is safe to run on every push to `main`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagram-dark.svg">
-  <img alt="One mmwp-release command builds a plugin zip, runs Plugin Check on it and ships it to wordpress.org and GitHub Releases; an already published version is skipped." src="docs/assets/diagram-light.svg" width="100%">
+  <img alt="One mmwp-release command builds a plugin zip, runs Plugin Check on it and ships it to wordpress.org; an already published version is skipped." src="docs/assets/diagram-light.svg" width="100%">
 </picture>
 
 ## Install
@@ -51,15 +51,15 @@ external command that is run, go to stderr.
 | `check-free <zip\|dir>` | Leak check of a wordpress.org free build: fails (exit 11, naming every file) on the Freemius SDK, Pro code or the plugin's own forbidden patterns. See [Free build](#free-build-plugins-with-a-pro-side). |
 | `check` | Throwaway WordPress in a temp dir (SQLite drop-in, or MySQL), installs Plugin Check, unzips the **built** zip (builds first if the zip is missing or older than the sources), activates it, runs `wp plugin check`, writes `plugin-check.json` and `plugin-check.txt`, removes the site. Fails on any ERROR (and any WARNING with `--strict`). |
 | `deploy-wporg` | Needs a passing check. Skips (exit 0) if `tags/<version>` already exists on `plugins.svn.wordpress.org`, or if the plugin has no SVN repo yet. Otherwise syncs trunk (+ `.wordpress-org/` → assets), `svn cp trunk tags/<version>` and commits. |
-| `release-github` | Skips (exit 0) if release `v<version>` exists in `mammothwp/<slug>`. Otherwise creates it with the matching `readme.txt` changelog section as notes and uploads `<slug>.zip`. |
-| `status` | Prints slug, header version, readme Stable tag, whether the version exists on wordpress.org and GitHub, and what each deploy command would do. |
-| `all` | `build` → `check` → `deploy-wporg` → `release-github`, stopping at the first failure. |
+| `lint-headers` | Validates main-file headers and readme.txt of the source tree without building: Version == Stable tag, Plugin URI != Author URI, no core `Tested up to:` header (`WC tested up to:` is allowed). `build` runs the same checks on the built tree. |
+| `status` | Prints slug, header version, readme Stable tag, whether the version exists on wordpress.org, and what `deploy-wporg` would do. |
+| `all` | `build` → `check` → `deploy-wporg`, stopping at the first failure. |
 
 ### Global flags
 
 | Flag | Meaning |
 |---|---|
-| `--dry-run` | Publish nothing. `deploy-wporg` prints the `svn status` diff and stops before commit; `release-github` prints the planned release. |
+| `--dry-run` | Publish nothing. `deploy-wporg` prints the `svn status` diff and stops before commit. |
 | `--debug-mode` | Verbose: stream command output, also print the Plugin Check table. |
 | `--force` | Skip the "passing check required" gate of `deploy-wporg`. Never overwrites a published version. |
 | `--path=<dir>` | Plugin repository root (default: current directory). |
@@ -87,8 +87,7 @@ Precedence: CLI flag > `MMWP_*` environment > `mmwp-release.json` > auto-detecti
   "wp_version": "6.8",
   "strict": false,
   "allow": [],
-  "excludes": ["*.psd", "docs/*"],
-  "github_repo": "my-plugin"
+  "excludes": ["*.psd", "docs/*"]
 }
 ```
 
@@ -140,8 +139,6 @@ mmwp-release check --strict --allow='(?i)^trademarked_term: (?=.*(?<![a-z0-9])ma
 | `MMWP_DB` | check | `sqlite` (default) or `mysql`. |
 | `MMWP_DB_HOST` / `MMWP_DB_USER` / `MMWP_DB_PASS` / `MMWP_DB_NAME` | check | MySQL connection (name defaults to a random `mmwp_check_*`, dropped afterwards). |
 | `MMWP_FAIL_IF_UNAPPROVED` | deploy-wporg | `true` = exit 32 instead of 0 when the plugin has no SVN repo yet. |
-| `MMWP_GITHUB_OWNER` | release-github, status | GitHub owner (default `mammothwp`). |
-| `MMWP_GITHUB_REPO` | release-github, status | GitHub repo (default: the slug). |
 | `MMWP_FREE_BUILD` | build, check, all | `ours` (default when unset) or `freemius`: which free zip a plugin with a Pro side ships to wordpress.org (see [Free build](#free-build-plugins-with-a-pro-side)). |
 | `MMWP_FREEMIUS_PRODUCT_ID` / `MMWP_FREEMIUS_PUBLIC_KEY` | deploy-freemius | Freemius product id (numeric) and public key (`[A-Za-z0-9_]+`). |
 | `MMWP_FREEMIUS_SECRET_KEY` | deploy-freemius | API bearer token (masked + protected). Not needed for `--dry-run`. Never printed; passed to curl through a 0600 header file, never on a command line. |
@@ -150,7 +147,6 @@ mmwp-release check --strict --allow='(?i)^trademarked_term: (?=.*(?<![a-z0-9])ma
 | `MMWP_FREEMIUS_UPLOAD_ONLY` | deploy-freemius | `true` = same as `--upload-only`. |
 | `WP_VERSION` | check | WordPress version, default latest. |
 | `WPORG_USERNAME` / `WPORG_PASSWORD` | deploy-wporg | SVN credentials. Masked in all output. |
-| `GITHUB_TOKEN` | release-github | Token with `contents: write` on the repo. Masked in all output. |
 
 ## Free build (plugins with a Pro side)
 
@@ -250,12 +246,11 @@ explicit needs a matching change in `mammothwp/ci-templates` (separate MR).
 | 30 | `deploy-wporg` refused: no passing `plugin-check.json` for this slug and version |
 | 31 | SVN failure or wordpress.org unreachable |
 | 32 | Plugin not approved yet and `--fail-if-unapproved` set |
-| 40 | GitHub API failure or missing `GITHUB_TOKEN` |
 | 50 | `deploy-freemius`: Freemius API failure, no tag id in the answer, or a release mode other than `pending` |
 
 ## What `build` validates
 
-- `<slug>.php` exists; headers `Text Domain` == slug, `Requires PHP`, `Requires at least`, `License` (GPL), `Version`.
+- `<slug>.php` exists; headers `Text Domain` == slug, `Requires PHP`, `Requires at least`, `License` (GPL), `Version`; `Plugin URI` != `Author URI` (normalised); no core `Tested up to:` header in the main file.
 - `readme.txt` exists with `Stable tag` and `Tested up to`; header `Version` == readme `Stable tag`.
 - The zip contains no `.git`, `node_modules`, `tests`, `phpunit*`, `phpcs*`, `phpstan*`, `.gitlab-ci.yml`,
   `.wordpress-org`, `.env*`, `*.log`; `composer.lock` only if `vendor/` ships. Inside `vendor/` only the
@@ -317,10 +312,9 @@ mmwp-release:
   script:
     - apk add --no-cache rsync zip unzip curl bash subversion
     - vendor/bin/mmwp-release deploy-wporg
-    - vendor/bin/mmwp-release release-github
 ```
 
-Required CI variables (masked, protected): `WPORG_USERNAME`, `WPORG_PASSWORD`, `GITHUB_TOKEN`; optional `MMWP_*`
+Required CI variables (masked, protected): `WPORG_USERNAME`, `WPORG_PASSWORD`; optional `MMWP_*`
 as above. Because every release command is idempotent, the release job can run on every push to `main`.
 See [docs/ci.md](docs/ci.md) and [docs/release-model.md](docs/release-model.md).
 

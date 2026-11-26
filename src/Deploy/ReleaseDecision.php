@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace MammothWP\WPRelease\Deploy;
 
 /**
- * Pure idempotency decisions for wordpress.org and GitHub.
+ * Pure idempotency decisions for wordpress.org.
  */
 final class ReleaseDecision
 {

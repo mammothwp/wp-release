@@ -1,6 +1,6 @@
 {
     "name": "mammothwp/wp-release",
-    "description": "Prepare, verify and ship a Mammoth WP plugin release to wordpress.org and GitHub.",
+    "description": "Prepare, verify and ship a Mammoth WP plugin release to wordpress.org.",
     "type": "library",
     "license": "GPL-2.0-or-later",
     "homepage": "https://mammothwp.com",

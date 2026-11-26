@@ -27,8 +27,6 @@ final class Config
      * @param bool         $selfTest         Run wp mmwp self-test during check.
      * @param bool         $keep             Keep the temp site.
      * @param bool         $failIfUnapproved Exit 32 when the plugin is not on wordpress.org yet.
-     * @param string       $githubOwner      GitHub organisation/user.
-     * @param string       $githubRepo       GitHub repository name.
      * @param list<string> $allow            Plugin Check allow-list regexes (WARNINGs only).
      * @param list<string> $deps             wordpress.org slugs installed and activated before the plugin under test.
      * @param FreeBuildMode $freeBuild       MMWP_FREE_BUILD: source of the wordpress.org free zip for plugins with a Pro side.
@@ -53,8 +51,6 @@ final class Config
         public readonly bool $selfTest = false,
         public readonly bool $keep = false,
         public readonly bool $failIfUnapproved = false,
-        public readonly string $githubOwner = 'mammothwp',
-        public readonly string $githubRepo = '',
         public readonly array $allow = [],
         public readonly array $deps = [],
         public readonly FreeBuildMode $freeBuild = FreeBuildMode::Ours,
@@ -89,8 +85,6 @@ final class Config
             $this->selfTest,
             $this->keep,
             $this->failIfUnapproved,
-            $this->githubOwner,
-            $this->githubRepo,
             $this->allow,
             $this->deps,
             $this->freeBuild,
@@ -129,15 +123,5 @@ final class Config
     public function checkJsonPath(): string
     {
         return $this->path . '/plugin-check.json';
-    }
-
-    /**
-     * GitHub repository name (defaults to the slug).
-     *
-     * @return string
-     */
-    public function repoName(): string
-    {
-        return $this->githubRepo !== '' ? $this->githubRepo : $this->slug;
     }
 }

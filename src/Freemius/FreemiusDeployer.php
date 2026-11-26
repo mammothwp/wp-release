@@ -293,7 +293,7 @@ class FreemiusDeployer
         $this->fs->mkdir($dir);
         $zip = $dir . '/' . $config->slug . '.zip';
         $response = $api->downloadFreeZip($tag->id, $zip);
-        if (!$response->isSuccess()) {
+        if ($response->status !== 200) {
             throw new ReleaseException($this->describeFailure($response, $this->env['MMWP_FREEMIUS_SECRET_KEY'] ?? ''), ExitCode::FREEMIUS);
         }
         $this->runner->mustRun(['unzip', '-tq', $zip], ExitCode::FREEMIUS);

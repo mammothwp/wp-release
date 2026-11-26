@@ -68,8 +68,6 @@ final class ConfigLoader
             selfTest: (bool) ($options['self-test'] ?? false) || self::bool($env['MMWP_SELF_TEST'] ?? null),
             keep: (bool) ($options['keep'] ?? false),
             failIfUnapproved: (bool) ($options['fail-if-unapproved'] ?? false) || self::bool($env['MMWP_FAIL_IF_UNAPPROVED'] ?? null),
-            githubOwner: $this->firstString([$env['MMWP_GITHUB_OWNER'] ?? null]) ?? 'mammothwp',
-            githubRepo: $this->firstString([$env['MMWP_GITHUB_REPO'] ?? null, $file['github_repo'] ?? null]) ?? '',
             allow: $this->allowRules($options, $env, $file),
             deps: $this->depSlugs($options, $env),
             freeBuild: FreeBuildMode::fromEnv($env['MMWP_FREE_BUILD'] ?? null),

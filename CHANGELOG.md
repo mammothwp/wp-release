@@ -1,6 +1,31 @@
 # Changelog
 
-## [Unreleased]
+## [1.2.0] - 2026-11-26
+
+### Fixed
+
+- Freemius calls (`deploy-freemius` upload and free-zip download) follow redirects (`curl -L --max-redirs 5`). Freemius answers the zip
+  download with a 302 to signed storage; the job used to fail with "Freemius answered HTTP 302". The Authorization header is never
+  forwarded to the redirect host (no `--location-trusted`; covered by a test). The download must end in HTTP 200, anything else fails with
+  the body. The generic HTTP client (wordpress.org) also gets `--max-redirs 5`.
+
+### Added
+
+- `mmwp-release lint-headers`: validates the source tree's main file headers and readme.txt without building (for ci-templates
+  `lint:headers`). Header checks, also run by `build` on the built tree: Plugin URI must differ from Author URI (scheme, `www.`, trailing
+  slash and case ignored; wordpress.org rejects equal values), the main file must not carry the core `Tested up to:` header (Plugin Check
+  `plugin_header_tested_up_to_not_allowed`; `WC tested up to:` is fine), and Version must equal the readme Stable tag.
+
+### Removed
+
+- `status` no longer prints `on_github` and `release_github_would`.
+- `release-github` is gone (it was unused by ci-templates).
+- GitHub Releases support, entirely (GitHub is a push mirror only: no GitHub Releases, no GitHub API, no `GITHUB_TOKEN`): the
+  `release-github` command, `Github\GithubReleaser` / `GithubClient`, the release step and `release_github` result key of `all`, exit
+  code 40, `GITHUB_TOKEN` secret masking, `MMWP_GITHUB_OWNER` / `MMWP_GITHUB_REPO`, the `github_repo` key of `mmwp-release.json`,
+  `Config::repoName()`, their tests and docs. Breaking for jobs that call `release-github` (the command no longer exists).
+
+## [1.1.0] - 2026-11-14
 
 ### Added
 

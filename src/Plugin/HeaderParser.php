@@ -11,6 +11,10 @@ final class HeaderParser
 {
     private const FIELDS = [
         'plugin name',
+        'plugin uri',
+        'author uri',
+        'tested up to',
+        'wc tested up to',
         'version',
         'text domain',
         'requires php',

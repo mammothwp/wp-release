@@ -21,7 +21,6 @@ final class ConfigLoaderTest extends TestCase
     {
         $config = (new ConfigLoader())->load(['path' => self::FIXTURE], []);
         self::assertSame('mmwp-fixture-plugin', $config->slug);
-        self::assertSame('mmwp-fixture-plugin', $config->repoName());
         self::assertFalse($config->strict);
         self::assertSame('sqlite', $config->db);
     }

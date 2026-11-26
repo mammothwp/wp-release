@@ -10,7 +10,7 @@ use MammothWP\WPRelease\Services;
 use Symfony\Component\Console\Input\InputOption;
 
 /**
- * mmwp-release all: build, check, deploy-wporg, release-github; stops at the first failure.
+ * mmwp-release all: build, check, deploy-wporg; stops at the first failure.
  */
 final class AllCommand extends AbstractCommand
 {
@@ -20,7 +20,7 @@ final class AllCommand extends AbstractCommand
     protected function configure(): void
     {
         parent::configure();
-        $this->setName('all')->setDescription('build → check → deploy-wporg → release-github, stopping at the first failure');
+        $this->setName('all')->setDescription('build → check → deploy-wporg, stopping at the first failure');
         CheckCommand::addCheckOptions($this);
         $this->addOption('fail-if-unapproved', null, InputOption::VALUE_NONE, 'Exit 32 when the plugin has no wordpress.org SVN repository yet');
     }
@@ -33,14 +33,12 @@ final class AllCommand extends AbstractCommand
         $build = $services->builder()->build($config);
         $check = $services->checkRunner()->run($config);
         $wporg = $services->wporgDeployer()->deploy($config, $check);
-        $github = $services->githubReleaser()->release($config);
         return [
             'slug' => $config->slug,
             'version' => $build->version,
             'build' => $build->toArray(),
             'check' => CheckCommand::summarise($check),
             'deploy_wporg' => $wporg['status'],
-            'release_github' => $github['status'],
         ];
     }
 }

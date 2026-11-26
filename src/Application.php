@@ -10,7 +10,7 @@ use MammothWP\WPRelease\Command\CheckCommand;
 use MammothWP\WPRelease\Command\CheckFreeCommand;
 use MammothWP\WPRelease\Command\DeployFreemiusCommand;
 use MammothWP\WPRelease\Command\DeployWporgCommand;
-use MammothWP\WPRelease\Command\ReleaseGithubCommand;
+use MammothWP\WPRelease\Command\LintHeadersCommand;
 use MammothWP\WPRelease\Command\StatusCommand;
 use Symfony\Component\Console\Application as ConsoleApplication;
 
@@ -29,9 +29,9 @@ final class Application extends ConsoleApplication
             new BuildCommand(),
             new CheckCommand(),
             new CheckFreeCommand(),
+            new LintHeadersCommand(),
             new DeployWporgCommand(),
             new DeployFreemiusCommand(),
-            new ReleaseGithubCommand(),
             new StatusCommand(),
             new AllCommand(),
         ]);
